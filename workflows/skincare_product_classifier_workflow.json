@@ -1,0 +1,299 @@
+{
+  "name": "Skincare Product Classifier",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "skincare-products",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "8b0e1d6b-7a0a-4c4a-9c3d-1e5f7a2b8c9d",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [260, 300],
+      "webhookId": "skincare-products-webhook"
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+        "sheetName": "Sheet1",
+        "options": {
+          "firstRowContainsHeaders": true
+        }
+      },
+      "id": "9c1f2e7d-8b1b-5d5e-0e4f-8a3b9c0d2e1f",
+      "name": "Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [260, 480],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "operation": "exists",
+            "rightValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.body }}",
+              "operation": "exists"
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d",
+      "name": "Check Input Source",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [460, 390]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Process webhook data or Google Sheets data\nconst inputData = [];\n\n// Check if data comes from webhook\nif ($input.first().json.body) {\n  const webhookData = $input.first().json.body;\n  \n  if (Array.isArray(webhookData)) {\n    inputData.push(...webhookData);\n  } else if (webhookData.products && Array.isArray(webhookData.products)) {\n    inputData.push(...webhookData.products);\n  } else {\n    inputData.push(webhookData);\n  }\n} else {\n  // Process Google Sheets data\n  for (const item of $input.all()) {\n    inputData.push(item.json);\n  }\n}\n\n// Ensure required fields exist\nconst processedData = inputData.map((product, index) => {\n  return {\n    Product_ID: product.Product_ID || product.product_id || index + 1,\n    Product_Name: product.Product_Name || product.product_name || '',\n    Skin_Type: product.Skin_Type || product.skin_type || '',\n    Price: parseFloat(product.Price || product.price || 0),\n    Brand: product.Brand || product.brand || ''\n  };\n});\n\n// Return formatted data for Python script\nreturn {\n  json: {\n    products: processedData,\n    total_count: processedData.length,\n    source: $input.first().json.body ? 'webhook' : 'google_sheets'\n  }\n};"
+      },
+      "id": "2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d7e",
+      "name": "Process Input Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [660, 390]
+    },
+    {
+      "parameters": {
+        "command": "python",
+        "parameters": "scripts/product_classifier.py",
+        "options": {
+          "cwd": "/data/n8n-skincare-classifier"
+        }
+      },
+      "id": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f",
+      "name": "Python Classifier",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [860, 390]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Parse Python script output and prepare for Supabase\nconst pythonOutput = JSON.parse($json.stdout);\nconst classifiedProducts = pythonOutput.classification_results || [];\n\nconst results = [];\n\n// Process each classified product\nfor (const product of classifiedProducts) {\n  if (product.classification_status === 'success') {\n    results.push({\n      json: {\n        product_id: product.product_id,\n        product_name: product.product_name,\n        skin_type: product.skin_type,\n        price: product.price,\n        brand: product.brand,\n        price_category: product.price_category,\n        product_category: product.product_category,\n        age_group: product.age_group,\n        ingredients_focus: product.ingredients_focus,\n        usage_time: product.usage_time,\n        classification_timestamp: new Date().toISOString(),\n        processing_status: 'completed'\n      }\n    });\n  } else {\n    // Handle classification errors\n    results.push({\n      json: {\n        product_id: product.product_id,\n        product_name: product.product_name,\n        error_message: product.error_message,\n        classification_timestamp: new Date().toISOString(),\n        processing_status: 'error'\n      }\n    });\n  }\n}\n\nreturn results;"
+      },
+      "id": "4d5e6f7a-8b9c-0d1e-2f3a-4b5c6d7e8f9a",
+      "name": "Format Results",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1060, 390]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "skincare_products_classified",
+        "columns": "product_id,product_name,skin_type,price,brand,price_category,product_category,age_group,ingredients_focus,usage_time,classification_timestamp,processing_status",
+        "additionalFields": {
+          "upsert": true,
+          "onConflict": "product_id"
+        }
+      },
+      "id": "5e6f7a8b-9c0d-1e2f-3a4b-5c6d7e8f9a0b",
+      "name": "Save to Supabase",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1260, 390],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-api-credentials",
+          "name": "Supabase API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Create summary response\nconst supabaseResults = $input.all();\nconst successfulInserts = supabaseResults.filter(item => !item.json.error).length;\nconst failedInserts = supabaseResults.filter(item => item.json.error).length;\n\nconst summary = {\n  status: 'completed',\n  total_products_processed: supabaseResults.length,\n  successful_classifications: successfulInserts,\n  failed_classifications: failedInserts,\n  timestamp: new Date().toISOString(),\n  message: `Successfully processed ${successfulInserts} products, ${failedInserts} failed`\n};\n\nif (failedInserts > 0) {\n  summary.errors = supabaseResults\n    .filter(item => item.json.error)\n    .map(item => ({\n      product_id: item.json.product_id,\n      error: item.json.error\n    }));\n}\n\nreturn { json: summary };"
+      },
+      "id": "6f7a8b9c-0d1e-2f3a-4b5c-6d7e8f9a0b1c",
+      "name": "Create Response",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1460, 390]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseCode": 200
+      },
+      "id": "7a8b9c0d-1e2f-3a4b-5c6d-7e8f9a0b1c2d",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [1660, 300]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "processing_logs",
+        "columns": "workflow_execution_id,source_type,total_products,successful_count,failed_count,execution_timestamp,summary"
+      },
+      "id": "8b9c0d1e-2f3a-4b5c-6d7e-8f9a0b1c2d3e",
+      "name": "Log Execution",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1460, 540],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-api-credentials",
+          "name": "Supabase API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Prepare logging data\nconst responseData = $('Create Response').first().json;\n\nreturn {\n  json: {\n    workflow_execution_id: $workflow.id + '_' + Date.now(),\n    source_type: $('Process Input Data').first().json.source || 'unknown',\n    total_products: responseData.total_products_processed || 0,\n    successful_count: responseData.successful_classifications || 0,\n    failed_count: responseData.failed_classifications || 0,\n    execution_timestamp: new Date().toISOString(),\n    summary: JSON.stringify(responseData)\n  }\n};"
+      },
+      "id": "9c0d1e2f-3a4b-5c6d-7e8f-9a0b1c2d3e4f",
+      "name": "Prepare Log Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1260, 540]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Check Input Source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Check Input Source",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Input Source": {
+      "main": [
+        [
+          {
+            "node": "Process Input Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Process Input Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Input Data": {
+      "main": [
+        [
+          {
+            "node": "Python Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Python Classifier": {
+      "main": [
+        [
+          {
+            "node": "Format Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Results": {
+      "main": [
+        [
+          {
+            "node": "Save to Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save to Supabase": {
+      "main": [
+        [
+          {
+            "node": "Create Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Response": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Prepare Log Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Log Data": {
+      "main": [
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "versionId": "1",
+  "id": "skincare-product-classifier-workflow",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "n8n-skincare-classifier-instance"
+  },
+  "tags": [
+    {
+      "createdAt": "2025-08-16T16:51:34.000Z",
+      "updatedAt": "2025-08-16T16:51:34.000Z",
+      "id": "skincare-classification",
+      "name": "Skincare Classification"
+    }
+  ]
+}

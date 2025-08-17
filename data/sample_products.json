@@ -1,0 +1,39 @@
+{
+  "products": [
+    {
+      "Product_ID": 1,
+      "Product_Name": "Hydrating Cream",
+      "Skin_Type": "Dry",
+      "Price": 200,
+      "Brand": "GlowCare"
+    },
+    {
+      "Product_ID": 2,
+      "Product_Name": "Oil Control Gel",
+      "Skin_Type": "Oily",
+      "Price": 180,
+      "Brand": "PureSkin"
+    },
+    {
+      "Product_ID": 3,
+      "Product_Name": "SPF 50 Sunscreen",
+      "Skin_Type": "Combination",
+      "Price": 250,
+      "Brand": "SunShield"
+    },
+    {
+      "Product_ID": 4,
+      "Product_Name": "Vitamin C Serum",
+      "Skin_Type": "All",
+      "Price": 300,
+      "Brand": "BrightTone"
+    },
+    {
+      "Product_ID": 5,
+      "Product_Name": "Night Repair Mask",
+      "Skin_Type": "Dry",
+      "Price": 220,
+      "Brand": "GlowCare"
+    }
+  ]
+}

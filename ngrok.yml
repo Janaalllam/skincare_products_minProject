@@ -1,0 +1,35 @@
+# Ngrok Configuration File
+# Place this in your ngrok config directory or use with --config flag
+
+version: "2"
+
+# Tunnel configurations
+tunnels:
+  # Main API tunnel
+  api:
+    addr: 5000
+    proto: http
+    schemes: [https, http]
+    inspect: true
+    bind_tls: true
+    
+  # Alternative configuration with custom subdomain (requires paid plan)
+  # api-custom:
+  #   addr: 5000
+  #   proto: http
+  #   subdomain: my-skincare-api
+  #   schemes: [https]
+  
+# Global settings
+web_addr: localhost:4040
+log_level: info
+log_format: logfmt
+
+# Auth token (set via command line: ngrok config add-authtoken YOUR_TOKEN)
+# authtoken: your_token_here
+
+# Region settings (uncomment to change region)
+# region: us  # us, eu, ap, au, sa, jp, in
+
+# Update settings
+update_check: true

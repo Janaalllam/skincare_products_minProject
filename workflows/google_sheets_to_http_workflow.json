@@ -1,0 +1,304 @@
+{
+  "name": "Google Sheets to HTTP App Sender",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms",
+        "sheetName": "Sheet1",
+        "options": {
+          "firstRowContainsHeaders": true,
+          "range": "A:E"
+        }
+      },
+      "id": "google-sheets-reader",
+      "name": "Read Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 3,
+      "position": [240, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Process Google Sheets data and format for HTTP request\nconst sheetsData = $input.all();\nconst products = [];\n\n// Process each row from Google Sheets\nfor (const item of sheetsData) {\n  const product = {\n    Product_ID: item.json.Product_ID || item.json.product_id,\n    Product_Name: item.json.Product_Name || item.json.product_name || '',\n    Skin_Type: item.json.Skin_Type || item.json.skin_type || '',\n    Price: parseFloat(item.json.Price || item.json.price || 0),\n    Brand: item.json.Brand || item.json.brand || ''\n  };\n  \n  // Only add valid products (with at least Product_ID and Product_Name)\n  if (product.Product_ID && product.Product_Name) {\n    products.push(product);\n  }\n}\n\n// Create the payload for the external app\nconst payload = {\n  source: 'google_sheets',\n  timestamp: new Date().toISOString(),\n  total_products: products.length,\n  products: products,\n  metadata: {\n    sheet_read_time: new Date().toISOString(),\n    workflow_id: $workflow.id,\n    execution_id: $execution.id\n  }\n};\n\nconsole.log(`Prepared ${products.length} products for HTTP request`);\n\nreturn {\n  json: payload\n};"
+      },
+      "id": "format-data",
+      "name": "Format Data for HTTP",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "operation": "largerEqual",
+            "rightValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.total_products }}",
+              "operation": "largerEqual",
+              "rightValue": 1
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "check-data-exists",
+      "name": "Check Data Exists",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://your-external-app.com/api/products/classify",
+        "options": {
+          "headers": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "name": "Authorization",
+                "value": "Bearer {{ $env.EXTERNAL_APP_API_KEY }}"
+              },
+              {
+                "name": "X-Source",
+                "value": "n8n-google-sheets"
+              }
+            ]
+          },
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 3
+            }
+          }
+        },
+        "requestMethod": "POST",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "source",
+              "value": "={{ $json.source }}"
+            },
+            {
+              "name": "timestamp", 
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "total_products",
+              "value": "={{ $json.total_products }}"
+            },
+            {
+              "name": "products",
+              "value": "={{ $json.products }}"
+            },
+            {
+              "name": "metadata",
+              "value": "={{ $json.metadata }}"
+            }
+          ]
+        }
+      },
+      "id": "send-to-external-app",
+      "name": "Send to External App",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [900, 240]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Handle successful response from external app\nconst httpResponse = $input.first();\nconst requestData = $('Format Data for HTTP').first().json;\n\nconst successResponse = {\n  status: 'success',\n  message: 'Data successfully sent to external app',\n  request_details: {\n    total_products_sent: requestData.total_products,\n    timestamp: requestData.timestamp,\n    source: requestData.source\n  },\n  response_details: {\n    status_code: httpResponse.json.$response?.statusCode || 200,\n    response_time: httpResponse.json.$response?.responseTime || 'unknown',\n    response_data: httpResponse.json\n  }\n};\n\nconsole.log('Successfully sent data to external app:', successResponse);\n\nreturn {\n  json: successResponse\n};"
+      },
+      "id": "handle-success",
+      "name": "Handle Success Response",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1120, 240]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Handle error response from external app\nconst errorInfo = $input.first();\nconst requestData = $('Format Data for HTTP').first().json;\n\nconst errorResponse = {\n  status: 'error',\n  message: 'Failed to send data to external app',\n  request_details: {\n    total_products_attempted: requestData?.total_products || 0,\n    timestamp: requestData?.timestamp || new Date().toISOString(),\n    source: requestData?.source || 'google_sheets'\n  },\n  error_details: {\n    error_message: errorInfo.json?.message || 'Unknown error',\n    status_code: errorInfo.json?.$response?.statusCode || 'unknown',\n    error_data: errorInfo.json\n  }\n};\n\nconsole.error('Error sending data to external app:', errorResponse);\n\nreturn {\n  json: errorResponse\n};"
+      },
+      "id": "handle-error",
+      "name": "Handle Error Response", 
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1120, 360]
+    },
+    {
+      "parameters": {
+        "functionCode": "// Handle case when no data exists in Google Sheets\nconst noDataResponse = {\n  status: 'no_data',\n  message: 'No products found in Google Sheets to send',\n  timestamp: new Date().toISOString(),\n  source: 'google_sheets',\n  details: {\n    total_products_found: 0,\n    action_taken: 'skipped_http_request'\n  }\n};\n\nconsole.log('No data found in Google Sheets:', noDataResponse);\n\nreturn {\n  json: noDataResponse\n};"
+      },
+      "id": "handle-no-data",
+      "name": "Handle No Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [900, 360]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "processing_logs",
+        "columns": "workflow_execution_id,source_type,total_products,successful_count,failed_count,execution_timestamp,summary,status"
+      },
+      "id": "log-execution",
+      "name": "Log Execution Results",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1340, 300],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-api-credentials",
+          "name": "Supabase API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// Prepare logging data for all scenarios\nconst results = $input.all();\nconst firstResult = results[0]?.json || {};\n\nlet logData;\n\nif (firstResult.status === 'success') {\n  logData = {\n    workflow_execution_id: $workflow.id + '_' + Date.now(),\n    source_type: 'google_sheets_to_http',\n    total_products: firstResult.request_details?.total_products_sent || 0,\n    successful_count: 1,\n    failed_count: 0,\n    execution_timestamp: new Date().toISOString(),\n    summary: JSON.stringify(firstResult),\n    status: 'completed'\n  };\n} else if (firstResult.status === 'error') {\n  logData = {\n    workflow_execution_id: $workflow.id + '_' + Date.now(),\n    source_type: 'google_sheets_to_http',\n    total_products: firstResult.request_details?.total_products_attempted || 0,\n    successful_count: 0,\n    failed_count: 1,\n    execution_timestamp: new Date().toISOString(),\n    summary: JSON.stringify(firstResult),\n    status: 'failed'\n  };\n} else {\n  logData = {\n    workflow_execution_id: $workflow.id + '_' + Date.now(),\n    source_type: 'google_sheets_to_http',\n    total_products: 0,\n    successful_count: 0,\n    failed_count: 0,\n    execution_timestamp: new Date().toISOString(),\n    summary: JSON.stringify(firstResult),\n    status: 'no_data'\n  };\n}\n\nreturn {\n  json: logData\n};"
+      },
+      "id": "prepare-log-data",
+      "name": "Prepare Log Data",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [1340, 180]
+    }
+  ],
+  "connections": {
+    "Read Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Format Data for HTTP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Data for HTTP": {
+      "main": [
+        [
+          {
+            "node": "Check Data Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Data Exists": {
+      "main": [
+        [
+          {
+            "node": "Send to External App",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle No Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to External App": {
+      "main": [
+        [
+          {
+            "node": "Handle Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Success Response": {
+      "main": [
+        [
+          {
+            "node": "Prepare Log Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle Error Response": {
+      "main": [
+        [
+          {
+            "node": "Prepare Log Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle No Data": {
+      "main": [
+        [
+          {
+            "node": "Prepare Log Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Log Data": {
+      "main": [
+        [
+          {
+            "node": "Log Execution Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1",
+  "id": "google-sheets-to-http-workflow",
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "n8n-google-sheets-http-sender"
+  },
+  "tags": [
+    {
+      "createdAt": "2025-08-16T18:54:28.000Z",
+      "updatedAt": "2025-08-16T18:54:28.000Z", 
+      "id": "google-sheets-http",
+      "name": "Google Sheets HTTP Sender"
+    }
+  ]
+}

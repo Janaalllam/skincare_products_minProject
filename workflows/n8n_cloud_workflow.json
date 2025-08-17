@@ -1,0 +1,234 @@
+{
+  "name": "Google Sheets to HTTP (n8n Cloud)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.1,
+      "position": [240, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": "={{ $env.GOOGLE_SHEET_ID }}",
+        "sheetName": "Sheet1",
+        "options": {
+          "firstRowContainsHeaders": true,
+          "range": "A:E"
+        }
+      },
+      "id": "google-sheets-reader",
+      "name": "Read Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [460, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "google-sheets-oauth",
+          "name": "Google Sheets OAuth2 API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process Google Sheets data and format for HTTP request\nconst sheetsData = $input.all();\nconst products = [];\n\n// Process each row from Google Sheets\nfor (const item of sheetsData) {\n  const product = {\n    Product_ID: item.json.Product_ID || item.json.product_id,\n    Product_Name: item.json.Product_Name || item.json.product_name || '',\n    Skin_Type: item.json.Skin_Type || item.json.skin_type || '',\n    Price: parseFloat(item.json.Price || item.json.price || 0),\n    Brand: item.json.Brand || item.json.brand || ''\n  };\n  \n  // Only add valid products (with at least Product_ID and Product_Name)\n  if (product.Product_ID && product.Product_Name) {\n    products.push(product);\n  }\n}\n\n// Create the payload for the external app\nconst payload = {\n  source: 'n8n_cloud_google_sheets',\n  timestamp: new Date().toISOString(),\n  total_products: products.length,\n  products: products,\n  metadata: {\n    sheet_read_time: new Date().toISOString(),\n    workflow_id: $workflow.id,\n    execution_id: $execution.id,\n    n8n_cloud: true\n  }\n};\n\nconsole.log(`Prepared ${products.length} products for HTTP request`);\n\nreturn { json: payload };"
+      },
+      "id": "format-data",
+      "name": "Format Data for HTTP",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "leftValue": "",
+            "operation": "largerEqual",
+            "rightValue": ""
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.total_products }}",
+              "operation": "largerEqual",
+              "rightValue": 1
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-data-exists",
+      "name": "Check Data Exists",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.EXTERNAL_APP_URL }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-Source",
+              "value": "n8n-cloud-google-sheets"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyContentType": "json",
+        "jsonBody": "={{ $json }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "send-to-external-app",
+      "name": "Send to External App",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 240],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "external-app-auth",
+          "name": "External App Authentication"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Handle successful response from external app\nconst httpResponse = $input.first();\nconst requestData = $('Format Data for HTTP').first().json;\n\nconst successResponse = {\n  status: 'success',\n  message: 'Data successfully sent to external app',\n  timestamp: new Date().toISOString(),\n  request_details: {\n    total_products_sent: requestData.total_products,\n    source: requestData.source,\n    n8n_cloud: true\n  },\n  response_details: {\n    status_code: httpResponse.json.$response?.statusCode || 200,\n    response_time: httpResponse.json.$response?.responseTime || 'unknown',\n    response_data: httpResponse.json\n  }\n};\n\nconsole.log('Successfully sent data to external app:', successResponse);\n\nreturn { json: successResponse };"
+      },
+      "id": "handle-success",
+      "name": "Handle Success Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 240]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Handle error response from external app\nconst errorInfo = $input.first();\nconst requestData = $('Format Data for HTTP').first().json;\n\nconst errorResponse = {\n  status: 'error',\n  message: 'Failed to send data to external app',\n  timestamp: new Date().toISOString(),\n  request_details: {\n    total_products_attempted: requestData?.total_products || 0,\n    source: requestData?.source || 'n8n_cloud_google_sheets',\n    n8n_cloud: true\n  },\n  error_details: {\n    error_message: errorInfo.json?.message || 'Unknown error',\n    status_code: errorInfo.json?.$response?.statusCode || 'unknown',\n    error_data: errorInfo.json\n  }\n};\n\nconsole.error('Error sending data to external app:', errorResponse);\n\nreturn { json: errorResponse };"
+      },
+      "id": "handle-error",
+      "name": "Handle Error Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 360]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Handle case when no data exists in Google Sheets\nconst noDataResponse = {\n  status: 'no_data',\n  message: 'No products found in Google Sheets to send',\n  timestamp: new Date().toISOString(),\n  source: 'n8n_cloud_google_sheets',\n  n8n_cloud: true,\n  details: {\n    total_products_found: 0,\n    action_taken: 'skipped_http_request'\n  }\n};\n\nconsole.log('No data found in Google Sheets:', noDataResponse);\n\nreturn { json: noDataResponse };"
+      },
+      "id": "handle-no-data",
+      "name": "Handle No Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 360]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Read Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "Format Data for HTTP",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Data for HTTP": {
+      "main": [
+        [
+          {
+            "node": "Check Data Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Data Exists": {
+      "main": [
+        [
+          {
+            "node": "Send to External App",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle No Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to External App": {
+      "main": [
+        [
+          {
+            "node": "Handle Success Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "createdAt": "2025-08-16T21:25:50.000Z",
+      "updatedAt": "2025-08-16T21:25:50.000Z",
+      "id": "google-sheets-http-cloud",
+      "name": "Google Sheets HTTP Cloud"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2025-08-16T21:25:50.000Z",
+  "versionId": "1"
+}
